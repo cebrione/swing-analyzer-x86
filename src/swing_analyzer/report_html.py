@@ -12,7 +12,7 @@ import html
 import os
 import cv2
 
-from analyze_swing import TARGETS
+from .analyze import TARGETS
 
 
 # Which view + swing phase best shows each fault, and the drill sketch id(s) for

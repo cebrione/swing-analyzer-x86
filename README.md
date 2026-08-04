@@ -8,7 +8,7 @@ Analyzes a golf swing video using pose estimation (MediaPipe) and overlays:
 - **Wrist trail** showing the swing arc/path over recent frames (smoothed — the
   tracked point is EMA-damped and the drawn line is moving-averaged, so the tracer
   reads as a clean curve rather than jaggy/shaky segments; tune with `TRACER_EMA`
-  and `TRACER_SMOOTH_WINDOW` in `analyze_swing.py`)
+  and `TRACER_SMOOTH_WINDOW` in `src/swing_analyzer/analyze.py`)
 - **Swing plane line** (down-the-line view) extrapolated through shoulders/hands
 
 It also does lightweight swing-phase detection (address / top of backswing /
@@ -16,30 +16,39 @@ impact / finish) and outputs a metrics report.
 
 ## Setup
 
+Install as a CLI tool (editable install — picks up code changes immediately):
+
 ```bash
-pip install -r requirements.txt
+pip install -e .
 ```
+
+This installs a `swing` command with three subcommands: `analyze`, `compare`,
+`full`. Run `swing --help`, or `swing <subcommand> --help`, for the full flag
+list at any time.
 
 Note: pin `mediapipe==0.10.14` — newer 0.10.3x releases dropped the legacy
 `mediapipe.solutions` API in favor of a Tasks API that requires a separately
-downloaded model file. 0.10.14 keeps the simple bundled-model API this script
+downloaded model file. 0.10.14 keeps the simple bundled-model API this tool
 uses.
+
+Outputs always land in `./output/` **relative to wherever you run `swing`**,
+not the install location — so `cd` to your videos first.
 
 ## Usage
 
 Single view:
 ```bash
-python analyze_swing.py --face-on my_swing.mp4
+swing analyze --face-on my_swing.mp4
 ```
 
 Down-the-line view:
 ```bash
-python analyze_swing.py --dtl my_swing_dtl.mp4
+swing analyze --dtl my_swing_dtl.mp4
 ```
 
 Both angles at once (produces a synced side-by-side video too):
 ```bash
-python analyze_swing.py --face-on face.mp4 --dtl dtl.mp4
+swing analyze --face-on face.mp4 --dtl dtl.mp4
 ```
 
 ## Compare mode
@@ -48,7 +57,7 @@ Diff two swings against each other — e.g. same swing with different club/shaft
 builds, or before/after a change:
 
 ```bash
-python compare_swings.py --a old_shaft.mp4 --b new_shaft.mp4 \
+swing compare --a old_shaft.mp4 --b new_shaft.mp4 \
     --label-a "Stock shaft" --label-b "Ventus Blue 7X"
 ```
 
@@ -59,12 +68,12 @@ instead of a local file, so you can compare your swing against a reference video
 online — e.g. a tour pro's swing:
 
 ```bash
-python compare_swings.py --a my_swing.mp4 \
+swing compare --a my_swing.mp4 \
     --b "https://www.youtube.com/watch?v=XXXXXXXXXXX" \
     --label-b "Rory McIlroy driver"
 ```
 
-This needs `yt-dlp` on your PATH (`pip install yt-dlp`). The clip is cached in
+`yt-dlp` is installed automatically as a dependency. The clip is cached in
 `./output/downloads/` by video id, so re-running the same URL won't re-download
 it. If you omit `--label-b` (or `--label-a`) for a URL, it defaults to
 "YouTube reference". Pick a reference filmed from the same view as your clip
@@ -81,11 +90,11 @@ face landmarks, so the mosaic follows the head through the swing):
 
 ```bash
 # compare mode — blurs the first swing (--a) only; the reference is left as-is
-python compare_swings.py --a my_swing.mp4 --b "https://youtube.com/..." --blur-face
-python compare_swings.py --a my_swing.mp4 --b other.mp4 --blur-face --blur-face-b  # blur both
+swing compare --a my_swing.mp4 --b "https://youtube.com/..." --blur-face
+swing compare --a my_swing.mp4 --b other.mp4 --blur-face --blur-face-b  # blur both
 
 # standalone
-python analyze_swing.py --face-on my_swing.mp4 --blur-face
+swing analyze --face-on my_swing.mp4 --blur-face
 ```
 
 In compare mode `--blur-face` anonymizes only your clip (`--a`); add
@@ -95,7 +104,7 @@ The blur box is **temporally smoothed** — EMA-averaged frame to frame to reduc
 jitter, and held through short tracking gaps (up to `FACE_BLUR_HOLD_FRAMES`, ~0.4s)
 so it doesn't flicker off on a blurry frame where pose tracking briefly drops.
 Both `FACE_BLUR_SMOOTHING` and `FACE_BLUR_HOLD_FRAMES` are constants in
-`analyze_swing.py`.
+`src/swing_analyzer/analyze.py`.
 
 ## Auto-zoom (framing match)
 
@@ -112,10 +121,10 @@ panned down** to a standard framing:
   which sits at the feet) land ~85% down the frame (`STANDARD_FEET_Y`), so every
   clip shares the same ground line and the ball/feet are always in view.
 
-This runs in **both** compare and standalone (`analyze_swing.py`) modes. It only
+This runs in **both** compare and standalone (`swing analyze`) modes. It only
 ever zooms in (never adds borders) and crops at the original aspect ratio, so the
 body is never stretched. The two standards are constants at the top of
-`analyze_swing.py` — override them there (or pass `target_fraction` to
+`src/swing_analyzer/analyze.py` — override them there (or pass `target_fraction` to
 `match_framing()`); there is deliberately no command-line flag.
 
 ## Slow-motion & tempo sync
@@ -134,7 +143,7 @@ frame.
 
 Guardrails keep pathological clips sane: slowdown is capped at 8×, a retimed clip
 never plays longer than 20s, and the side-by-side trims excess
-backswing/follow-through context. Tunables live at the top of `analyze_swing.py`
+backswing/follow-through context. Tunables live at the top of `src/swing_analyzer/analyze.py`
 (`SLOWMO_*`). **This all leans on the heuristic phase detector, so it works best
 on a clean, tightly-trimmed single-swing clip** — feed it a 20s highlight reel
 and top/impact detection (and therefore the tempo/sync) gets unreliable.
@@ -164,13 +173,13 @@ All in `./output/`:
 - No clubhead or clubshaft tracking (MediaPipe tracks body only) — swing plane
   line is a proxy through hands, not the actual shaft.
 - No ball flight / clubhead speed data — that needs radar/launch-monitor input.
-- Target ranges in `TARGETS` (in `analyze_swing.py`) are rough instructional
+- Target ranges in `TARGETS` (in `src/swing_analyzer/analyze.py`) are rough instructional
   benchmarks, not personalized — worth tuning to your own baseline over time
   rather than treating as absolute truth.
 
 ## Extending
 
-- Compare mode (`compare_swings.py`) is scaffolded — it's a thin wrapper that
+- Compare mode (`src/swing_analyzer/compare.py`) is scaffolded — it's a thin wrapper that
   calls `analyze_video()` on both clips and diffs the `summary` dicts. Natural
   next steps: frame-aligned overlay (warp swing B's timeline onto A's phase
   markers so both hit "top of backswing" at the same frame), a ghost/overlay

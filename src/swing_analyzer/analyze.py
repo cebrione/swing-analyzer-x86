@@ -2,9 +2,9 @@
 Golf Swing Analyzer - Main Entry Point
 
 Usage:
-    python analyze_swing.py --face-on path/to/face_on.mp4
-    python analyze_swing.py --dtl path/to/down_the_line.mp4
-    python analyze_swing.py --face-on face.mp4 --dtl dtl.mp4   # side-by-side, synced
+    swing analyze --face-on path/to/face_on.mp4
+    swing analyze --dtl path/to/down_the_line.mp4
+    swing analyze --face-on face.mp4 --dtl dtl.mp4   # side-by-side, synced
 
 Outputs (in ./output/):
     annotated_<name>.mp4   - video with skeleton dots/lines/angle triangles overlaid
@@ -19,7 +19,7 @@ import numpy as np
 from collections import deque
 from scipy.signal import find_peaks
 
-from swing_analyzer import (
+from .core import (
     PoseTracker, mp_pose, L, SKELETON_CONNECTIONS,
     get_pixel, draw_dot, draw_line, draw_angle_triangle, text_strokes,
     draw_swing_plane_line, color_for_deviation,
@@ -27,7 +27,7 @@ from swing_analyzer import (
     COLOR_GOOD, COLOR_WARN, COLOR_BAD, COLOR_LINE, COLOR_DOT, COLOR_TRAIL, COLOR_TEXT
 )
 
-OUTPUT_DIR = os.path.join(os.path.dirname(__file__), "output")
+OUTPUT_DIR = os.path.join(os.getcwd(), "output")
 
 # Output codec. H.264 (avc1) plays correctly in QuickTime/Preview/Safari/browsers;
 # the older mp4v (MPEG-4 Part 2) often renders as a solid green screen on macOS.
@@ -1262,8 +1262,7 @@ def write_report(results, out_path):
         f.write("\n".join(lines))
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Golf Swing Analyzer")
+def build_parser(parser):
     parser.add_argument("--face-on", type=str, help="Path to face-on view video")
     parser.add_argument("--dtl", type=str, help="Path to down-the-line view video")
     parser.add_argument("--blur-face", action="store_true",
@@ -1271,10 +1270,15 @@ def main():
     parser.add_argument("--shaft-angle", type=float, default=None,
                         help="(down-the-line only) shaft angle at address in degrees from "
                              "horizontal; draws a fixed swing-plane line parallel to the shaft")
-    args = parser.parse_args()
+    return parser
 
+
+def run_from_args(args, parser=None):
     if not args.face_on and not args.dtl:
-        parser.error("Provide at least one of --face-on or --dtl")
+        msg = "Provide at least one of --face-on or --dtl"
+        if parser is not None:
+            parser.error(msg)
+        raise SystemExit(msg)
 
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     results = {}
@@ -1321,6 +1325,13 @@ def main():
     report_path = os.path.join(OUTPUT_DIR, "report.md")
     write_report(results, report_path)
     print(f"Report -> {report_path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Golf Swing Analyzer")
+    build_parser(parser)
+    args = parser.parse_args()
+    run_from_args(args, parser)
 
 
 if __name__ == "__main__":

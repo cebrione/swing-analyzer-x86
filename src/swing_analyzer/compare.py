@@ -5,13 +5,13 @@ Runs two swing videos (e.g. same swing with different club builds, or a
 before/after) through the same pose-analysis pipeline and diffs the results.
 
 Usage:
-    python compare_swings.py --a swing_old_shaft.mp4 --b swing_new_shaft.mp4
-    python compare_swings.py --a swing_old_shaft.mp4 --b swing_new_shaft.mp4 \
+    swing compare --a swing_old_shaft.mp4 --b swing_new_shaft.mp4
+    swing compare --a swing_old_shaft.mp4 --b swing_new_shaft.mp4 \
         --label-a "Ventus Blue 7X" --label-b "Old shaft"
 
 Either --a or --b may be a YouTube (or other yt-dlp-supported) URL instead of a
 local file, so you can compare your swing against a reference video online:
-    python compare_swings.py --a my_swing.mp4 \
+    swing compare --a my_swing.mp4 \
         --b "https://www.youtube.com/watch?v=XXXXXXXXXXX" \
         --label-b "Rory McIlroy driver"
 
@@ -31,7 +31,7 @@ import sys
 
 import cv2
 
-from analyze_swing import (
+from .analyze import (
     analyze_video, detect_phases, summarize_metrics, flag_issues,
     make_side_by_side, apply_slow_motion, match_framing, OUTPUT_DIR,
     body_framing, framing_crop, STANDARD_BODY_FRACTION,
@@ -198,8 +198,8 @@ def compare(path_a, path_b, label_a="Swing A", label_b="Swing B", view_type="fac
     ])
 
     print("Building synced side-by-side...")
-    sbs_path = make_side_by_side(out_a, out_b, out_name="compare_side_by_side.mp4",
-                                 phases_a=phases_a, phases_b=phases_b, out_fps=sbs_fps)
+    sbs_path, _ = make_side_by_side(out_a, out_b, out_name="compare_side_by_side.mp4",
+                                    phases_a=phases_a, phases_b=phases_b, out_fps=sbs_fps)
 
     report_path = os.path.join(OUTPUT_DIR, "compare_report.md")
     write_compare_report(label_a, label_b, summary_a, summary_b,
@@ -246,8 +246,7 @@ def write_compare_report(label_a, label_b, summary_a, summary_b, flags_a, flags_
         f.write("\n".join(lines))
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Compare two golf swing videos")
+def build_parser(parser):
     parser.add_argument("--a", required=True,
                         help="First swing: local video path or a YouTube/video URL")
     parser.add_argument("--b", required=True,
@@ -264,8 +263,10 @@ def main():
                         help="Zoom the annotated file after rendering instead of baking "
                              "the framing in. Skips a second pose pass, but the overlay "
                              "text/lines get magnified and read as smeared.")
-    args = parser.parse_args()
+    return parser
 
+
+def run_from_args(args, parser=None):
     # Fall back to a sensible label: "YouTube reference" for URLs, else "Swing A/B".
     label_a = args.label_a or ("YouTube reference" if is_url(args.a) else "Swing A")
     label_b = args.label_b or ("YouTube reference" if is_url(args.b) else "Swing B")
@@ -278,6 +279,13 @@ def main():
     print(f"  -> {result['out_b']}")
     print(f"  -> {result['side_by_side']}")
     print(f"  -> {result['report']}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Compare two golf swing videos")
+    build_parser(parser)
+    args = parser.parse_args()
+    run_from_args(args, parser)
 
 
 if __name__ == "__main__":

@@ -14,8 +14,8 @@ need to be recorded at the same time -- and:
      drills to fix each one.
 
 Usage:
-    python full_analysis.py --front face_on.mp4 --back down_the_line.mp4
-    python full_analysis.py --front f.mp4 --back b.mp4 --no-blur
+    swing full --front face_on.mp4 --back down_the_line.mp4
+    swing full --front f.mp4 --back b.mp4 --no-blur
 
 Outputs (in ./output/):
     annotated_<front>.mp4, annotated_<back>.mp4  - per-view overlays
@@ -30,13 +30,13 @@ launch monitor, or 3D capture. There is no clubface/ball data.
 import argparse
 import os
 
-from analyze_swing import (
+from .analyze import (
     analyze_video, detect_phases, summarize_metrics,
     apply_slow_motion, match_framing, make_side_by_side, downswing_seconds,
     TARGETS, OUTPUT_DIR,
 )
-from swing_report_html import build_html_report, MEASURED_ROWS
-from swing_scroll_html import build_scroll_report
+from .report_html import build_html_report, MEASURED_ROWS
+from .scroll_html import build_scroll_report
 
 # Swing phases, in order, used to structure the report.
 PHASES = [("address", "Address"), ("top", "Top of backswing"),
@@ -604,22 +604,30 @@ def run(front_path, back_path, blur=True, shaft_angle=None):
     return outputs
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Full two-view golf swing analysis + written report")
+def build_parser(parser):
     parser.add_argument("--front", required=True, help="Face-on swing video")
     parser.add_argument("--back", required=True, help="Down-the-line swing video (need not be the same swing)")
     parser.add_argument("--no-blur", action="store_true", help="Do NOT blur the face (blur is on by default)")
     parser.add_argument("--shaft-angle", type=float, default=None,
                         help="Shaft angle at address (degrees from horizontal) for the swing-plane "
                              "line on the back view. Omit to approximate it from the forearms.")
-    args = parser.parse_args()
+    return parser
 
+
+def run_from_args(args, parser=None):
     outputs = run(args.front, args.back, blur=not args.no_blur, shaft_angle=args.shaft_angle)
 
     print()
     for key in ("front", "back", "side_by_side", "report", "report_html", "report_scroll"):
         if outputs.get(key):
             print(f"  -> {outputs[key]}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Full two-view golf swing analysis + written report")
+    build_parser(parser)
+    args = parser.parse_args()
+    run_from_args(args, parser)
 
 
 if __name__ == "__main__":

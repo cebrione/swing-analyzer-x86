@@ -15,7 +15,7 @@ import base64
 import json
 import os
 
-from swing_report_html import (
+from .report_html import (
     PHASES, MEASURED_ROWS, FAULT_DIAGRAMS, DIAGRAMS, _default_fig, _esc,
     _SVG_DEFS,
 )
