@@ -203,7 +203,8 @@ def compare(path_a, path_b, label_a="Swing A", label_b="Swing B", view_type="fac
 
     report_path = os.path.join(OUTPUT_DIR, "compare_report.md")
     write_compare_report(label_a, label_b, summary_a, summary_b,
-                          flag_issues(summary_a), flag_issues(summary_b), report_path)
+                          flag_issues(summary_a, view_type),
+                          flag_issues(summary_b, view_type), report_path)
 
     return {
         "out_a": out_a, "out_b": out_b, "side_by_side": sbs_path,

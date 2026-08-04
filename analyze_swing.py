@@ -43,6 +43,18 @@ TARGETS = {
     "head_vertical": (0, 0.045),         # normalized vertical head movement, address->impact
 }
 
+# Rotation metrics (shoulder/hip turn) are reported only when the landmark pair is
+# open enough to the camera for its projected angle to mean anything -- expressed
+# as a fraction of that pair's widest separation in the same clip. Below this the
+# line is edge-on and the angle is dominated by landmark noise, so the metric is
+# reported as unavailable rather than as a confident wrong number.
+MIN_LINE_SEPARATION_FRAC = 0.35
+
+# Views in which shoulder/hip turn cannot be measured at all: the rotation happens
+# toward and away from the camera, so a 2D projected line angle barely changes.
+# The TARGETS above are face-on benchmarks.
+NO_TURN_METRIC_VIEWS = {"dtl"}
+
 # ---- Slow-motion handling ----
 # Tempo is measured from the DOWNSWING (top-of-backswing -> impact), the only two
 # genuinely detected motion events (address/finish are just the first/last frame),
@@ -379,6 +391,10 @@ def analyze_video(video_path, view_type="face-on", trail_len=15, blur_face=False
                 # arm joints (normalized) for face-on arm-structure checks
                 "L_sh": (lm[L.LEFT_SHOULDER].x, lm[L.LEFT_SHOULDER].y),
                 "R_sh": (lm[L.RIGHT_SHOULDER].x, lm[L.RIGHT_SHOULDER].y),
+                # hips too, so the turn metrics can check how foreshortened the
+                # hip line is before trusting its projected angle
+                "L_hip": (lm[L.LEFT_HIP].x, lm[L.LEFT_HIP].y),
+                "R_hip": (lm[L.RIGHT_HIP].x, lm[L.RIGHT_HIP].y),
                 "L_el": (lm[L.LEFT_ELBOW].x, lm[L.LEFT_ELBOW].y),
                 "R_el": (lm[L.RIGHT_ELBOW].x, lm[L.RIGHT_ELBOW].y),
                 "L_wr": (lm[L.LEFT_WRIST].x, lm[L.LEFT_WRIST].y),
@@ -514,6 +530,52 @@ def _angle_change(a, b):
     return 360 - d if d > 180 else d
 
 
+def _undirected_change(a, b):
+    """Change between two *undirected* line angles, in [0, 90].
+
+    A shoulder or hip line has no head and tail: left->right and right->left
+    describe the same line. line_angle() returns a directed angle, so when the
+    golfer turns far enough that the pair crosses over in the camera's projection
+    (and the left/right landmark assignment effectively swaps), the directed angle
+    jumps by ~180 degrees. Comparing with _angle_change() then reports
+    `180 - true_turn` -- which is how a shoulder turn ends up reading 160 degrees.
+    Reducing mod 180 removes the ambiguity.
+    """
+    if a is None or b is None:
+        return None
+    d = abs(a - b) % 180
+    return min(d, 180 - d)
+
+
+def _pair_separation(frames_data, frame_num, key_a, key_b):
+    """Projected distance between two normalized landmarks at `frame_num`."""
+    for f in frames_data:
+        if f.get("frame") == frame_num and key_a in f and key_b in f:
+            (ax, ay), (bx, by) = f[key_a], f[key_b]
+            return ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5
+    return None
+
+
+def _separation_frac(frames_data, frame_num, key_a, key_b):
+    """`frame_num`'s landmark-pair separation as a fraction of its swing maximum.
+
+    A rotation metric read off a foreshortened pair is noise: when the line points
+    near the camera axis the projected separation collapses (observed at 7.6px at
+    address in a down-the-line clip) and a 1px landmark wobble swings the angle
+    wildly. Normalizing against the clip's own maximum makes the check independent
+    of resolution and body size.
+    """
+    here = _pair_separation(frames_data, frame_num, key_a, key_b)
+    if here is None:
+        return None
+    widest = 0.0
+    for f in frames_data:
+        if key_a in f and key_b in f:
+            (ax, ay), (bx, by) = f[key_a], f[key_b]
+            widest = max(widest, ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5)
+    return (here / widest) if widest > 0 else None
+
+
 def _joint_angle(a, b, c):
     """Interior angle at joint b (deg) formed by points a-b-c. 180 = straight."""
     if not (a and b and c):
@@ -526,6 +588,22 @@ def _joint_angle(a, b, c):
         return None
     cos = max(-1.0, min(1.0, (bax * bcx + bay * bcy) / (na * nc)))
     return float(np.degrees(np.arccos(cos)))
+
+
+def _turn_metric(frames_data, addr, top, key_a, key_b, angle_addr, angle_top):
+    """Rotation of a landmark pair between address and top, or None if unmeasurable.
+
+    Compared as an undirected line (see _undirected_change) and suppressed when
+    either endpoint frame has the pair too edge-on to the camera to trust
+    (see _separation_frac / MIN_LINE_SEPARATION_FRAC).
+    """
+    if angle_addr is None or angle_top is None:
+        return None
+    for frame_num in (addr, top):
+        frac = _separation_frac(frames_data, frame_num, key_a, key_b)
+        if frac is None or frac < MIN_LINE_SEPARATION_FRAC:
+            return None
+    return _undirected_change(angle_top, angle_addr)
 
 
 def summarize_metrics(frames_data, phases):
@@ -554,8 +632,10 @@ def summarize_metrics(frames_data, phases):
         "spine_angle_address": spine_addr,
         "spine_angle_impact": spine_impact,
         "spine_angle_delta": (spine_impact - spine_addr) if (spine_addr is not None and spine_impact is not None) else None,
-        "shoulder_turn": _angle_change(shoulder_top, shoulder_addr),
-        "hip_turn": _angle_change(hip_top, hip_addr),
+        "shoulder_turn": _turn_metric(frames_data, addr, top, "L_sh", "R_sh",
+                                      shoulder_addr, shoulder_top),
+        "hip_turn": _turn_metric(frames_data, addr, top, "L_hip", "R_hip",
+                                 hip_addr, hip_top),
         # lateral head slide address->top (face-on view)
         "head_sway": abs(head_x_top - head_x_addr) if (head_x_top is not None and head_x_addr is not None) else None,
         # vertical head movement address->impact (face-on view): + = drops/dips, - = rises/stands up
@@ -609,8 +689,15 @@ def summarize_metrics(frames_data, phases):
     return summary
 
 
-def flag_issues(summary):
+def flag_issues(summary, view_type=None):
+    """Assessment lines for a summary.
+
+    view_type suppresses metrics the camera angle cannot measure; pass it so a
+    down-the-line clip doesn't get judged on shoulder/hip turn against face-on
+    targets. Omit it to check everything (previous behaviour).
+    """
     flags = []
+    skip_turns = view_type in NO_TURN_METRIC_VIEWS
 
     def check(key, target_key, label):
         val = summary.get(key)
@@ -626,8 +713,13 @@ def flag_issues(summary):
             flags.append(f"✅ **{label}**: {val:.1f} — within normal range")
 
     check("spine_angle_address", "spine_angle_address", "Spine angle at address")
-    check("shoulder_turn", "shoulder_turn_top", "Shoulder turn at top")
-    check("hip_turn", "hip_turn_top", "Hip turn at top")
+    if skip_turns:
+        flags.append("— **Shoulder / hip turn at top**: not measurable from this "
+                     "camera angle (rotation is toward/away from the lens, so the "
+                     "projected angle carries little of it) — filmed face-on to read")
+    else:
+        check("shoulder_turn", "shoulder_turn_top", "Shoulder turn at top")
+        check("hip_turn", "hip_turn_top", "Hip turn at top")
     check("head_sway", "head_sway", "Head sway (address -> top)")
 
     if summary.get("spine_angle_delta") is not None:
@@ -1193,7 +1285,7 @@ def main():
         out_path, frames_data, fps = analyze_video(args.face_on, view_type="face-on", blur_face=args.blur_face)
         phases = detect_phases(frames_data, fps)
         summary = summarize_metrics(frames_data, phases)
-        flags = flag_issues(summary)
+        flags = flag_issues(summary, "face-on")
         results["face-on"] = {"phases": phases, "summary": summary, "flags": flags}
         clips["face-on"] = {"path": out_path, "frames_data": frames_data, "phases": phases, "fps": fps, "label": "Face-on"}
         print(f"  -> {out_path}")
@@ -1204,7 +1296,7 @@ def main():
                                                    blur_face=args.blur_face, shaft_angle=args.shaft_angle)
         phases = detect_phases(frames_data, fps)
         summary = summarize_metrics(frames_data, phases)
-        flags = flag_issues(summary)
+        flags = flag_issues(summary, "dtl")
         results["down-the-line"] = {"phases": phases, "summary": summary, "flags": flags}
         clips["down-the-line"] = {"path": out_path, "frames_data": frames_data, "phases": phases, "fps": fps, "label": "Down-the-line"}
         print(f"  -> {out_path}")
