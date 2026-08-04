@@ -21,7 +21,7 @@ from scipy.signal import find_peaks
 
 from swing_analyzer import (
     PoseTracker, mp_pose, L, SKELETON_CONNECTIONS,
-    get_pixel, draw_dot, draw_line, draw_angle_triangle,
+    get_pixel, draw_dot, draw_line, draw_angle_triangle, text_strokes,
     draw_swing_plane_line, color_for_deviation,
     angle_from_vertical, line_angle,
     COLOR_GOOD, COLOR_WARN, COLOR_BAD, COLOR_LINE, COLOR_DOT, COLOR_TRAIL, COLOR_TEXT
@@ -80,6 +80,19 @@ STANDARD_BODY_FRACTION = 0.5
 # the same ground line and the ball/feet are always in view. Also overridable in
 # code only. 0.85 keeps the feet near the bottom with room above for the club.
 STANDARD_FEET_Y = 0.85
+
+# Overlay geometry (line width, dot radius, font size) is sized for a frame this
+# tall and scales with the output height. Absolute pixel weights would make a
+# 854px-tall phone clip and a 1920px-tall reference clip disagree by ~4x once the
+# side-by-side rescales both to a common height.
+OVERLAY_REF_HEIGHT = 600
+
+# Height every prezoomed clip renders at, so two clips from different cameras end
+# up with byte-identical overlay geometry. Sizing overlays per-clip and hoping
+# they match after the side-by-side rescales each by a different factor does not
+# work: integer line widths round differently (2.85->3 vs 6.40->6) and the error
+# lands in opposite directions. One shared canvas size removes the problem.
+ANNOTATED_OUTPUT_HEIGHT = 1280
 
 # Default shaft angle (degrees from horizontal) for the down-the-line swing-plane
 # line when none is supplied. The club sticks out from the body, so its angle
@@ -189,18 +202,27 @@ def analyze_video(video_path, view_type="face-on", trail_len=15, blur_face=False
     # Keeps `w`/`h` (and therefore every get_pixel() coordinate) in the canvas
     # space the overlays are drawn in, so the drawing code below is unchanged.
     out_w, out_h = w, h
-    ov = 1.0          # overlay geometry scale
     crop_x0 = crop_y0 = 0
     if prezoom:
         zx0, zy0, zcw, zch = prezoom
         if zcw > 0 and zch > 0 and (zcw < w or zch < h):
-            ov = w / float(zcw)
-            canvas_w, canvas_h = int(round(w * ov)), int(round(h * ov))
-            crop_x0 = max(0, min(int(round(zx0 * ov)), canvas_w - out_w))
-            crop_y0 = max(0, min(int(round(zy0 * ov)), canvas_h - out_h))
+            # Render every prezoomed clip at the same height, sized from the crop
+            # window's aspect, so clips from different cameras land on an identical
+            # canvas and share identical overlay geometry.
+            out_h = ANNOTATED_OUTPUT_HEIGHT
+            out_w = int(round(zcw * out_h / float(zch)))
+            out_w -= out_w % 2          # keep dimensions even for h264
+            zoom = out_w / float(zcw)
+            canvas_w, canvas_h = int(round(w * zoom)), int(round(h * zoom))
+            crop_x0 = max(0, min(int(round(zx0 * zoom)), max(0, canvas_w - out_w)))
+            crop_y0 = max(0, min(int(round(zy0 * zoom)), max(0, canvas_h - out_h)))
             w, h = canvas_w, canvas_h
         else:
             prezoom = None
+    # Overlay geometry is sized from the OUTPUT height, deliberately NOT from the
+    # zoom factor: a crop is a translation once drawn, so weight relative to the
+    # output frame is what survives into the side-by-side's common-height rescale.
+    ov = out_h / float(OVERLAY_REF_HEIGHT)
 
     base_name = os.path.splitext(os.path.basename(video_path))[0]
     out_path = os.path.join(OUTPUT_DIR, f"annotated_{base_name}.mp4")
@@ -368,12 +390,13 @@ def analyze_video(video_path, view_type="face-on", trail_len=15, blur_face=False
             fc_pos = (crop_x0 + int(round(12 * ov)),
                       crop_y0 + out_h - int(round(16 * ov)))
             fc_font = 0.5 * ov
+            fc_core, fc_outline = text_strokes(ov)
             cv2.putText(frame, f"frame {frame_idx}", fc_pos,
                         cv2.FONT_HERSHEY_SIMPLEX, fc_font, (0, 0, 0),
-                        max(3, int(round(3 * ov))), cv2.LINE_AA)
+                        fc_outline, cv2.LINE_AA)
             cv2.putText(frame, f"frame {frame_idx}", fc_pos,
                         cv2.FONT_HERSHEY_SIMPLEX, fc_font, COLOR_TEXT,
-                        max(1, int(round(1 * ov))), cv2.LINE_AA)
+                        fc_core, cv2.LINE_AA)
 
         frames_data.append(metrics)
         if prezoom:
@@ -384,6 +407,7 @@ def analyze_video(video_path, view_type="face-on", trail_len=15, blur_face=False
     cap.release()
     writer.release()
     tracker.close()
+    _normalize_display_matrix(out_path)
 
     return out_path, frames_data, fps
 
@@ -681,7 +705,9 @@ def retime_video(in_path, new_fps, out_path=None):
     writer.release()
     if out_path is None:
         os.replace(target, in_path)
+        _normalize_display_matrix(in_path)
         return in_path
+    _normalize_display_matrix(target)
     return target
 
 
@@ -773,7 +799,9 @@ def reframe_video(in_path, framing, target_fraction, out_path=None, feet_y_targe
     writer.release()
     if out_path is None:
         os.replace(target, in_path)
+        _normalize_display_matrix(in_path)
         return in_path
+    _normalize_display_matrix(target)
     return target
 
 
@@ -935,6 +963,49 @@ def _patch_chunk_offsets(buf, delta):
     return bytes(out)
 
 
+_TKHD_IDENTITY = (0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000)
+
+
+def _normalize_display_matrix(path):
+    """Force every track's tkhd transformation matrix to identity.
+
+    OpenCV's macOS (AVFoundation) writer has been observed emitting a 90-degree
+    rotation matrix on the side-by-side output -- the pixels are upright but the
+    matrix tells players to rotate, so the video plays on its side and the two
+    panels appear stacked. The overlays rotate with it, which is the giveaway that
+    it is display metadata rather than a drawing bug. Frames are already composed
+    in their final orientation, so identity is always correct here.
+
+    Rewrites in place; a no-op if the file can't be parsed safely.
+    """
+    try:
+        data = bytearray(open(path, "rb").read())
+        changed = False
+        start = 0
+        while True:
+            k = data.find(b"tkhd", start)
+            if k < 0:
+                break
+            start = k + 4
+            version = data[k + 4]
+            # tkhd payload: version+flags(4), then 8/16 bytes of times (v0/v1),
+            # track_id(4), reserved(4), duration(4/8), reserved(8), layer(2),
+            # alt_group(2), volume(2), reserved(2), then the 9-word matrix.
+            base = k + 4 + 4 + (32 if version == 1 else 20) + 8 + 8
+            if base + 36 > len(data):
+                break
+            current = tuple(int.from_bytes(data[base + i * 4:base + i * 4 + 4], "big")
+                            for i in range(9))
+            if current != _TKHD_IDENTITY:
+                for i, val in enumerate(_TKHD_IDENTITY):
+                    data[base + i * 4:base + i * 4 + 4] = val.to_bytes(4, "big")
+                changed = True
+        if changed:
+            open(path, "wb").write(bytes(data))
+    except Exception:
+        return  # leave the original file untouched on any parsing surprise
+
+
 def _faststart_mp4(path):
     """Relocate the moov atom to the front so the file streams / decodes from a
     data: URI (OpenCV writes moov at the end). Rewrites in place; a no-op if the
@@ -1040,7 +1111,10 @@ def make_side_by_side(path_a, path_b, out_name="side_by_side.mp4",
     def resize_keep(frame):
         h, w = frame.shape[:2]
         scale = target_h / h
-        return cv2.resize(frame, (int(w * scale), target_h))
+        # INTER_AREA is the right filter for shrinking; cv2's default bilinear
+        # aliases thin overlay strokes and label text into a smear.
+        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LANCZOS4
+        return cv2.resize(frame, (int(w * scale), target_h), interpolation=interp)
 
     fa0, fb0 = resize_keep(frames_a[0]), resize_keep(frames_b[0])
     out_w = fa0.shape[1] + fb0.shape[1]
@@ -1051,6 +1125,7 @@ def make_side_by_side(path_a, path_b, out_name="side_by_side.mp4",
     for fa, fb in zip(frames_a, frames_b):
         writer.write(np.hstack([resize_keep(fa), resize_keep(fb)]))
     writer.release()
+    _normalize_display_matrix(out_path)  # drop any bogus rotation the writer added
     _faststart_mp4(out_path)  # moov to front so it plays from a data: URI in the report
     # Phase seek times (seconds) on the encoded timeline, for the scroll-synced HTML.
     marker_times = None

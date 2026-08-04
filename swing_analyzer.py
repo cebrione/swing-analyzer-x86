@@ -79,6 +79,18 @@ def draw_line(img, p1, p2, color=COLOR_LINE, thickness=3):
     cv2.line(img, p1, p2, color, thickness, cv2.LINE_AA)
 
 
+def text_strokes(scale=1.0):
+    """(core, outline) putText thicknesses for outlined label text at `scale`.
+
+    The core needs a 2px floor: labels are drawn on the annotated clip, which the
+    side-by-side later shrinks to a common height. A 1px core lands sub-pixel
+    after that downscale and gets eaten by the resample and the encoder, leaving
+    just the fat black outline -- which reads as garbled shadows rather than text.
+    """
+    core = max(2, int(round(1.5 * scale)))
+    return core, core + max(2, int(round(2.0 * scale)))
+
+
 def draw_angle_triangle(img, apex, p1, p2, color, alpha=0.35, label=None, scale=1.0):
     """Draw a filled semi-transparent triangle at a joint to visualize an angle,
     plus the numeric angle value.
@@ -99,10 +111,11 @@ def draw_angle_triangle(img, apex, p1, p2, color, alpha=0.35, label=None, scale=
         off = int(round(12 * scale))
         label_pos = (apex[0] + off, apex[1] - off)
         font_scale = 0.55 * scale
+        core, outline = text_strokes(scale)
         cv2.putText(img, label, label_pos, cv2.FONT_HERSHEY_SIMPLEX, font_scale,
-                    (0, 0, 0), max(3, int(round(3 * scale))), cv2.LINE_AA)
+                    (0, 0, 0), outline, cv2.LINE_AA)
         cv2.putText(img, label, label_pos, cv2.FONT_HERSHEY_SIMPLEX, font_scale,
-                    COLOR_TEXT, max(1, int(round(1 * scale))), cv2.LINE_AA)
+                    COLOR_TEXT, core, cv2.LINE_AA)
 
 
 def draw_swing_plane_line(img, p1, p2, color=(0, 255, 255), thickness=2):
