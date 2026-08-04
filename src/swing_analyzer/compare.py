@@ -9,12 +9,6 @@ Usage:
     swing compare --a swing_old_shaft.mp4 --b swing_new_shaft.mp4 \
         --label-a "Ventus Blue 7X" --label-b "Old shaft"
 
-Either --a or --b may be a YouTube (or other yt-dlp-supported) URL instead of a
-local file, so you can compare your swing against a reference video online:
-    swing compare --a my_swing.mp4 \
-        --b "https://www.youtube.com/watch?v=XXXXXXXXXXX" \
-        --label-b "Rory McIlroy driver"
-
 Outputs (in ./output/):
     annotated_<a>.mp4, annotated_<b>.mp4  - per-swing overlays (from analyze_video)
     compare_side_by_side.mp4              - synced side-by-side of the two annotated videos
@@ -22,12 +16,7 @@ Outputs (in ./output/):
 """
 
 import argparse
-import importlib.util
 import os
-import re
-import shutil
-import subprocess
-import sys
 
 import cv2
 
@@ -36,84 +25,6 @@ from .analyze import (
     make_side_by_side, apply_slow_motion, match_framing, OUTPUT_DIR,
     body_framing, framing_crop, STANDARD_BODY_FRACTION,
 )
-
-DOWNLOAD_DIR = os.path.join(OUTPUT_DIR, "downloads")
-
-_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
-
-
-def is_url(s):
-    """True if the input looks like a web URL rather than a local file path."""
-    return bool(_URL_RE.match(s.strip()))
-
-
-def _yt_dlp_cmd():
-    """Return the base command to invoke yt-dlp, or None if it isn't installed.
-
-    Prefers running it as a module through the current interpreter
-    (`python -m yt_dlp`) so it works even when the venv's bin dir isn't on PATH;
-    falls back to a `yt-dlp` executable on PATH.
-    """
-    if importlib.util.find_spec("yt_dlp") is not None:
-        return [sys.executable, "-m", "yt_dlp"]
-    exe = shutil.which("yt-dlp")
-    return [exe] if exe else None
-
-
-def download_video(url, dest_dir=DOWNLOAD_DIR):
-    """Download a video from a URL (YouTube etc.) via yt-dlp and return its path.
-
-    Requires yt-dlp (`pip install yt-dlp`). The download is cached by video id
-    in dest_dir, so re-running a comparison against the same URL won't
-    re-download it.
-    """
-    base = _yt_dlp_cmd()
-    if base is None:
-        raise RuntimeError(
-            "yt-dlp is required to compare against a URL but is not installed. "
-            "Install it with `pip install yt-dlp` (or `brew install yt-dlp`)."
-        )
-
-    os.makedirs(dest_dir, exist_ok=True)
-    out_template = os.path.join(dest_dir, "%(id)s.%(ext)s")
-
-    # Prefer a single already-muxed mp4 so we don't need ffmpeg to merge streams;
-    # fall back to best available if that format isn't offered.
-    cmd = base + [
-        "-f", "best[ext=mp4]/mp4/best",
-        "--no-playlist",
-        "-o", out_template,
-        "--print", "after_move:filepath",
-        "--no-simulate",
-    ]
-    # YouTube's default web client currently forces SABR streaming, which makes
-    # yt-dlp fail with "The page needs to be reloaded." The android client still
-    # serves a plain muxed mp4 (format 18) without a PO token, so force it for
-    # youtube URLs. Harmless for other sites (the arg is namespaced to youtube).
-    if "youtube.com" in url or "youtu.be" in url:
-        cmd += ["--extractor-args", "youtube:player_client=android"]
-    cmd.append(url)
-
-    print(f"Downloading {url} ...")
-    try:
-        result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-    except subprocess.CalledProcessError as e:
-        raise RuntimeError(
-            f"yt-dlp failed to download {url!r}:\n{e.stderr.strip()}"
-        ) from e
-
-    # The last non-empty line of stdout is the final file path (after_move).
-    path = next((ln for ln in reversed(result.stdout.splitlines()) if ln.strip()), "")
-    path = path.strip()
-    if not path or not os.path.exists(path):
-        raise RuntimeError(f"yt-dlp reported no output file for {url!r}")
-    print(f"  saved to {path}")
-    return path
-
-
-def resolve_source(src):
-    """Return a local file path for src, downloading it first if it's a URL."""
-    return download_video(src) if is_url(src) else src
 
 
 def _source_dims(path):
@@ -146,10 +57,6 @@ def _bake_specs(path_a, frames_a, phases_a, label_a, blur_a,
 def compare(path_a, path_b, label_a="Swing A", label_b="Swing B", view_type="face-on",
             blur_a=False, blur_b=False, bake_framing=True):
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-
-    # Either side may be a URL (e.g. a YouTube reference swing) — fetch it first.
-    path_a = resolve_source(path_a)
-    path_b = resolve_source(path_b)
 
     print(f"Processing {label_a}...")
     out_a, frames_a, fps_a = analyze_video(path_a, view_type=view_type, blur_face=blur_a)
@@ -247,10 +154,8 @@ def write_compare_report(label_a, label_b, summary_a, summary_b, flags_a, flags_
 
 
 def build_parser(parser):
-    parser.add_argument("--a", required=True,
-                        help="First swing: local video path or a YouTube/video URL")
-    parser.add_argument("--b", required=True,
-                        help="Second swing: local video path or a YouTube/video URL")
+    parser.add_argument("--a", required=True, help="First swing: local video path")
+    parser.add_argument("--b", required=True, help="Second swing: local video path")
     parser.add_argument("--label-a", default=None, help="Label for first swing (e.g. club/shaft name)")
     parser.add_argument("--label-b", default=None, help="Label for second swing")
     parser.add_argument("--view", default="face-on", choices=["face-on", "dtl"],
@@ -267,9 +172,8 @@ def build_parser(parser):
 
 
 def run_from_args(args, parser=None):
-    # Fall back to a sensible label: "YouTube reference" for URLs, else "Swing A/B".
-    label_a = args.label_a or ("YouTube reference" if is_url(args.a) else "Swing A")
-    label_b = args.label_b or ("YouTube reference" if is_url(args.b) else "Swing B")
+    label_a = args.label_a or "Swing A"
+    label_b = args.label_b or "Swing B"
 
     result = compare(args.a, args.b, label_a, label_b, args.view,
                      blur_a=args.blur_face, blur_b=args.blur_face_b,

@@ -26,7 +26,7 @@ def main():
     p_analyze.set_defaults(_run=analyze.run_from_args, _parser=p_analyze)
 
     p_compare = subparsers.add_parser(
-        "compare", help="Diff two swing videos (before/after, or vs. a reference/YouTube clip)")
+        "compare", help="Diff two swing videos (before/after, or vs. a reference clip)")
     compare.build_parser(p_compare)
     p_compare.set_defaults(_run=compare.run_from_args, _parser=p_compare)
 

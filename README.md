@@ -63,22 +63,6 @@ swing compare --a old_shaft.mp4 --b new_shaft.mp4 \
 
 Add `--view dtl` if both clips are down-the-line rather than face-on.
 
-Either `--a` or `--b` can be a **YouTube (or other yt-dlp-supported) URL**
-instead of a local file, so you can compare your swing against a reference video
-online — e.g. a tour pro's swing:
-
-```bash
-swing compare --a my_swing.mp4 \
-    --b "https://www.youtube.com/watch?v=XXXXXXXXXXX" \
-    --label-b "Rory McIlroy driver"
-```
-
-`yt-dlp` is installed automatically as a dependency. The clip is cached in
-`./output/downloads/` by video id, so re-running the same URL won't re-download
-it. If you omit `--label-b` (or `--label-a`) for a URL, it defaults to
-"YouTube reference". Pick a reference filmed from the same view as your clip
-(face-on vs. down-the-line) so the metrics line up.
-
 Outputs in `./output/`: `annotated_<a>.mp4`, `annotated_<b>.mp4`,
 `compare_side_by_side.mp4`, and `compare_report.md` (metrics table + per-swing
 assessment).
@@ -90,7 +74,7 @@ face landmarks, so the mosaic follows the head through the swing):
 
 ```bash
 # compare mode — blurs the first swing (--a) only; the reference is left as-is
-swing compare --a my_swing.mp4 --b "https://youtube.com/..." --blur-face
+swing compare --a my_swing.mp4 --b reference.mp4 --blur-face
 swing compare --a my_swing.mp4 --b other.mp4 --blur-face --blur-face-b  # blur both
 
 # standalone
