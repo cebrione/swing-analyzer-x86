@@ -7,7 +7,7 @@ name = "swing-analyzer"
 version = "0.1.0"
 description = "Golf swing pose analysis: overlays, phase detection, swing comparisons, and written reports from single-camera video (MediaPipe)."
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.9,<3.13"
 license = { text = "MIT" }
 authors = [{ name = "Minke19104", email = "minke19104@gmail.com" }]
 classifiers = [
