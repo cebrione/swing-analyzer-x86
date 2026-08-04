@@ -1,0 +1,5 @@
+mediapipe==0.10.14
+opencv-python
+numpy
+scipy       # find_peaks for swing-phase detection (analyze_swing.detect_phases)
+yt-dlp      # for compare_swings.py --a/--b against a YouTube/video URL

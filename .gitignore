@@ -1,0 +1,24 @@
+# Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Generated analysis output (annotated video, HTML reports with embedded media)
+output/
+
+# Swing footage / media — personal, and too large for git
+*.mov
+*.mp4
+*.MOV
+*.MP4
+*.jpg
+*.jpeg
+*.png
+*.gif
+
+# Archives
+*.zip
+
+# macOS
+.DS_Store
